@@ -27,15 +27,20 @@ and your projects still save and share like normal Snap! projects.
 3. Open <https://snap.berkeley.edu/snap/snap.html>. A **Type blocks** panel appears in
    the bottom-right corner.
 
-### Option B: Bookmarklet (no extension needed)
+### Option B: Bookmark button (no extension needed)
 
-Make a new bookmark and paste this in as its URL:
+1. Download [`install.html`](install.html) (click it, then the download button) and open it in Chrome.
+2. Drag the blue **Type blocks** button onto your bookmarks bar.
+3. Open Snap! and click **Type blocks** in the bookmarks bar.
+
+Or make a new bookmark yourself and paste this in as its URL:
 
 ```
-javascript:(function(){var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/gh/bradynoscarmclean/Text-Based-Snap-@main/text-snap.js?'+Date.now();document.body.appendChild(s);})();
+javascript:(function(){if(window.TextSnap){window.TextSnap.toggle();return;}fetch('https://raw.githubusercontent.com/bradynoscarmclean/Text-Based-Snap-/main/text-snap.js?t='+Date.now()).then(function(r){if(!r.ok){throw new Error('GitHub said '+r.status);}return r.text();}).then(function(code){(0,eval)(code);}).catch(function(e){alert('Text-Based Snap! could not load: '+e.message);});})();
 ```
 
-Open Snap! and click the bookmark. Clicking it again hides or shows the panel.
+The bookmark always loads the newest version from this repo, so you only set it up once.
+Clicking it again hides or shows the panel.
 
 ## How to type blocks
 
