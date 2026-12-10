@@ -13,7 +13,7 @@
 /* global world, IDE_Morph, SpriteMorph, BlockMorph, CommandBlockMorph,
    HatBlockMorph, ReporterBlockMorph, RingMorph, StringMorph, SymbolMorph, ArgMorph,
    MultiArgMorph, CommandSlotMorph, InputSlotMorph, BooleanSlotMorph,
-   SyntaxElementMorph, ColorSlotMorph, Color, Point */
+   SyntaxElementMorph, ColorSlotMorph, Color, Point, DialogBoxMorph, MenuMorph */
 
 (function () {
     'use strict';
@@ -1708,6 +1708,30 @@
             var carrying = world.hand.children.length > 0;
             panel.style.pointerEvents = carrying ? 'none' : '';
         }, true);
+
+        // Snap!'s own pop-ups and menus (like "Make a variable") are drawn
+        // on its canvas, underneath this panel, so get out of the way while
+        // one of them would be covered.
+        setInterval(function () {
+            var canvas = world.worldCanvas.getBoundingClientRect(),
+                box = panel.getBoundingClientRect(),
+                covered = world.children.some(function (m) {
+                    var b;
+                    if (!m.isVisible || !(m instanceof DialogBoxMorph ||
+                            m instanceof MenuMorph)) {
+                        return false;
+                    }
+                    b = m.fullBounds();
+                    return canvas.left + b.left() < box.right &&
+                        canvas.left + b.right() > box.left &&
+                        canvas.top + b.top() < box.bottom &&
+                        canvas.top + b.bottom() > box.top;
+                });
+            if (covered && document.activeElement === textarea) {
+                textarea.blur(); // so typing goes to the pop-up
+            }
+            panel.style.visibility = covered ? 'hidden' : '';
+        }, 150);
 
         document.body.appendChild(panel);
         place();
