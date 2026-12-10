@@ -878,6 +878,137 @@
     }
 
     // ---------------------------------------------------------------------
+    // Turning blocks back into text, so a script can be edited as text
+
+    // text in [brackets], or "quotes" if it has a ] in it
+    function textValue(text) {
+        return text.indexOf(']') < 0 ? '[' + text + ']' : '"' + text + '"';
+    }
+
+    // how one input of a block is typed
+    function valueText(input) {
+        var v, contents;
+        if (input instanceof RingMorph) {
+            contents = input.contents();
+            return contents instanceof ReporterBlockMorph ?
+                    valueText(contents) : '()';
+        }
+        if (input instanceof ReporterBlockMorph) {
+            if (input.selector === 'reportGetVar') {
+                return '(' + input.blockSpec + ')';
+            }
+            return input.isPredicate ? '<' + inlineText(input) + '>'
+                : '(' + inlineText(input) + ')';
+        }
+        if (input.argMorph) { // a variadic input with a list dropped on it
+            return valueText(input.argMorph());
+        }
+        if (input instanceof MultiArgMorph) {
+            return input.inputs().map(valueText).join(
+                input.infix ? ' ' + input.infix + ' ' : ' '
+            );
+        }
+        if (input instanceof BooleanSlotMorph) {
+            v = input.evaluate();
+            return v === true ? '<true>' : v === false ? '<false>' : '<>';
+        }
+        if (input instanceof ColorSlotMorph) {
+            v = input.evaluate();
+            return '[' + v.r + ', ' + v.g + ', ' + v.b + ']';
+        }
+        try {
+            v = input.evaluate();
+        } catch (e) {
+            v = '';
+        }
+        if (v instanceof Array) {v = v[0]; } // a dropdown choice
+        if (v === null || v === undefined || typeof v === 'object') {v = ''; }
+        v = String(v);
+        return input.isNumeric && isNumber(v) ? v : textValue(v);
+    }
+
+    // a reporter on one line, without its brackets
+    function inlineText(block) {
+        return blockLines(block, 0).join(' ');
+    }
+
+    // the "else if" parts of Snap!'s newer "if" block, as else + nested ifs
+    function elseIfLines(groups, depth) {
+        var pad = INDENT.repeat(depth), first = groups[0], lines = [],
+            cond = first.cond;
+        if (cond instanceof BooleanSlotMorph && cond.evaluate() === true) {
+            // "else if <true>" is the same as a plain "else"
+            lines.push(pad + 'else');
+            return lines.concat(seqLines(first.body, depth + 1));
+        }
+        lines.push(pad + 'else');
+        lines.push(INDENT.repeat(depth + 1) + 'if ' + valueText(cond));
+        lines = lines.concat(seqLines(first.body, depth + 2));
+        if (groups.length > 1) {
+            lines = lines.concat(elseIfLines(groups.slice(1), depth + 1));
+        }
+        return lines;
+    }
+
+    // one block (and what's inside its C-shaped slots) as lines of text
+    function blockLines(block, depth) {
+        var lines = [], words = [], pad = INDENT.repeat(depth);
+
+        function flush() {
+            if (words.length) {
+                lines.push(pad + words.join(' '));
+                words = [];
+            }
+        }
+
+        block.parts().forEach(function (part) {
+            var ins, groups = [], i, text;
+            if (part instanceof MultiArgMorph &&
+                    (part.slotSpec instanceof Array || part.groupInputs > 1)) {
+                ins = part.inputs();
+                for (i = 0; i + 1 < ins.length; i += 2) {
+                    groups.push({
+                        cond: ins[i],
+                        body: ins[i + 1] instanceof CommandSlotMorph ?
+                                ins[i + 1].nestedBlock() : null
+                    });
+                }
+                if (groups.length) {
+                    flush();
+                    lines = lines.concat(elseIfLines(groups, depth));
+                }
+            } else if (part instanceof CommandSlotMorph) {
+                flush();
+                lines = lines.concat(seqLines(part.nestedBlock(), depth + 1));
+            } else if (part instanceof SyntaxElementMorph) {
+                text = valueText(part);
+                if (text) {words.push(text); }
+            } else if (part instanceof SymbolMorph) {
+                words.push((SYMBOL_WORDS[part.name] || [[part.name]])[0]
+                    .join(' '));
+            } else if (part instanceof StringMorph) {
+                words.push(part.text);
+            }
+        });
+        flush();
+        return lines;
+    }
+
+    // a block and all the blocks under it
+    function seqLines(block, depth) {
+        var lines = [];
+        while (block) {
+            lines = lines.concat(blockLines(block, depth));
+            block = block.nextBlock ? block.nextBlock() : null;
+        }
+        return lines;
+    }
+
+    function scriptText(top) {
+        return seqLines(top, 0).join('\n');
+    }
+
+    // ---------------------------------------------------------------------
     // Colouring: each line the block's colour, once it's recognised
 
     var cachedBuilder = null;
@@ -1089,7 +1220,7 @@
 
     var INDENT = '    ';
 
-    var panel, textarea, colors, status;
+    var panel, textarea, colors, status, editScript = null;
 
     function loadSetting(key) {
         try {
@@ -1709,6 +1840,25 @@
             panel.style.pointerEvents = carrying ? 'none' : '';
         }, true);
 
+        // Right-click a script > "edit as text": its text goes in the box,
+        // and Replace swaps that script for the edited one, in its place
+        editScript = function (top) {
+            panel.style.display = '';
+            if (minimized) {
+                minimized = false;
+                editor.style.display = '';
+                actions.style.display = '';
+                place();
+            }
+            quiet = true;
+            replaceText(0, textarea.value.length, scriptText(top));
+            quiet = false;
+            textarea.setSelectionRange(0, 0);
+            textarea.scrollTop = 0;
+            lastBuilt = {sprite: currentIDE().currentSprite, tops: [top]};
+            setStatus('Editing that script. Change it, then click Replace.');
+        };
+
         // Snap!'s own pop-ups and menus (like "Make a variable") are drawn
         // on its canvas, underneath this panel, so get out of the way while
         // one of them would be covered.
@@ -1740,14 +1890,34 @@
 
     window.TextSnap = {
         build: build,
+        scriptText: scriptText,
         toggle: function () {
             panel.style.display = panel.style.display === 'none' ? '' : 'none';
         }
     };
 
+    // adds "edit as text" to the right-click menu of scripts
+    function addMenuItem() {
+        var userMenu = BlockMorph.prototype.userMenu;
+        BlockMorph.prototype.userMenu = function () {
+            var menu = userMenu.apply(this, arguments),
+                top = this.topBlock(),
+                ide = currentIDE();
+            if (menu && editScript && !this.isTemplate && ide &&
+                    top.parent === ide.currentSprite.scripts) {
+                menu.addLine();
+                menu.addItem('edit as text', function () {
+                    editScript(top);
+                });
+            }
+            return menu;
+        };
+    }
+
     (function waitForSnap() {
         if (currentIDE() && currentIDE().currentSprite) {
             makePanel();
+            addMenuItem();
         } else {
             setTimeout(waitForSnap, 500);
         }

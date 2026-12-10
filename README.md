@@ -50,6 +50,10 @@ mistake, nothing is added and the panel tells you which line is wrong.
 Click **Replace** (or press **Ctrl+Shift+Enter**) to swap the blocks you added last for
 what's in the box now. They go in the same spot. Blocks you made yourself are never touched.
 
+To edit a script that's already there, **right-click it and choose "edit as text"**. Its code
+appears in the box. Change it, then click **Replace** to swap the old script for the new one.
+(Snap! comments attached to that script are not kept.)
+
 ### Editor keys
 
 | Key | What it does |
