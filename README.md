@@ -44,15 +44,24 @@ Clicking it again hides or shows the panel.
 
 ## How to type blocks
 
-Click **Add** or press **Ctrl+Enter** (⌘+Enter on Mac) to build. If a line has a
-mistake, nothing is added and the panel tells you which line is wrong.
+The box shows **all of the selected sprite's scripts as text**, and it works both ways:
 
-Click **Replace** (or press **Ctrl+Shift+Enter**) to swap the blocks you added last for
-what's in the box now. They go in the same spot. Blocks you made yourself are never touched.
+- **Type, then click Add** (or press **Ctrl+Enter**, ⌘+Enter on Mac) to make the blocks match
+  the text. Scripts you changed are swapped for the new version in the same spot, new scripts
+  are added below, and scripts you deleted from the text are removed. Scripts you didn't
+  change are left alone. If a line has a mistake, nothing changes and the panel tells you
+  which line is wrong.
+- **Change blocks with the mouse** (drag in a block, snap blocks together, type in a slot,
+  delete a script) and the text updates by itself.
+- If you've typed something and haven't clicked Add yet, the box won't overwrite your typing.
+  Scripts you drag in meanwhile are added to the end of the text.
 
-To edit a script that's already there, **right-click it and choose "edit as text"**. Its code
-appears in the box. Change it, then click **Replace** to swap the old script for the new one.
-(Snap! comments attached to that script are not kept.)
+Each sprite has its own text, so switching sprites switches the text. A new project starts
+with an empty box.
+
+To find a script in the text, **right-click it and choose "edit as text"**. Its text gets
+selected in the box. (Snap! comments attached to a script are not kept when the script is
+changed from the text.)
 
 ### Editor keys
 
@@ -102,7 +111,3 @@ forever
         change [color] effect by 25
     wait 0.5 secs
 ```
-
-The blocks are added to the sprite you have selected, below any scripts already there.
-Each project keeps its own text in your browser. A new project starts with an empty box,
-and opening a saved project brings back the text you typed for it.

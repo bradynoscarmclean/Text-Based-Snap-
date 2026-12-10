@@ -682,15 +682,18 @@
                 n: i + 1,
                 indent: indent,
                 text: expandShortcuts(stripped.trim()),
-                blank: stripped.trim() === ''
+                blank: raw.trim() === '',
+                comment: raw.trim() !== '' && stripped.trim() === ''
             });
         });
         return lines;
     }
 
-    // Groups lines into scripts (split at blank lines) and nested bodies
+    // Groups lines into scripts (split at blank lines) and nested bodies.
+    // Each script also keeps its lines as typed (raw), comments and all.
     function parseScripts(text) {
-        var lines = readLines(text), scripts = [], i = 0, chunk;
+        var lines = readLines(text), rawLines = text.split('\n'), scripts = [],
+            i = 0, chunk, first, last;
 
         function parseSeq(seq, indent) {
             var nodes = [], node, line;
@@ -728,14 +731,22 @@
         while (i < lines.length) {
             while (i < lines.length && lines[i].blank) {i += 1; }
             chunk = [];
+            first = i;
+            last = i;
             while (i < lines.length && !(lines[i].blank &&
                     (i + 1 >= lines.length || lines[i + 1].indent === 0 ||
                         lines[i + 1].blank))) {
-                if (!lines[i].blank) {chunk.push(lines[i]); }
+                if (!lines[i].blank) {
+                    last = i;
+                    if (!lines[i].comment) {chunk.push(lines[i]); }
+                }
                 i += 1;
             }
             if (chunk.length) {
-                scripts.push(parseSeq(chunk, chunk[0].indent));
+                scripts.push({
+                    nodes: parseSeq(chunk, chunk[0].indent),
+                    raw: rawLines.slice(first, last + 1).join('\n')
+                });
             }
         }
         return scripts;
@@ -818,41 +829,88 @@
             world.children.find(function (m) {return m instanceof IDE_Morph; });
     }
 
-    // the scripts the last build added, so Replace can swap them out
-    var lastBuilt = {sprite: null, tops: []};
+    // What the text box knows about each sprite's scripts, in the order
+    // they're written: {top, canon, raw}. canon is the script as text when
+    // it was last looked at, raw is how it's written in the box (your own
+    // spacing and comments).
+    var links = new WeakMap();
 
-    // Turns text into scripts in the current sprite's scripting area.
-    // Nothing is added if any line has a mistake. With replace, the scripts
-    // the last build added are taken away and the new ones go where they were.
-    function build(text, replace) {
-        var ide = currentIDE(), sprite, builder, tops, scripts, y, x, old = [];
+    function bottomOf(scripts) {
+        return scripts.children.reduce(function (bottom, m) {
+            return m instanceof BlockMorph ?
+                    Math.max(bottom, m.fullBounds().bottom()) : bottom;
+        }, scripts.top());
+    }
+
+    // Makes the current sprite's scripts match the text. Scripts that
+    // didn't change are left alone, changed ones are swapped for the new
+    // version in the same spot, new ones go below and ones that were taken
+    // out of the text are removed. Nothing changes if any line has a mistake.
+    function build(text) {
+        var ide = currentIDE(), sprite, builder, chunks, scripts, old, used,
+            plan, y, last = null,
+            result = {added: 0, changed: 0, removed: 0};
         if (!ide) {throw new TextSnapError('Snap! isn\'t ready yet'); }
         sprite = ide.currentSprite;
-        builder = new Builder(sprite);
-        tops = parseScripts(text).map(function (nodes) {
-            return builder.buildSeq(nodes, true);
-        }).filter(Boolean);
-        if (!tops.length) {return {added: 0, replaced: 0}; }
-
         scripts = sprite.scripts;
-        if (replace && lastBuilt.sprite === sprite) {
-            // only the ones still on their own in the scripting area
-            old = lastBuilt.tops.filter(function (top) {
-                return top.parent === scripts;
-            });
-        }
-        if (old.length) {
-            x = old[0].left();
-            y = old[0].top();
-            old.forEach(function (top) {top.destroy(); });
-        } else {
-            x = scripts.left() + 20;
-            y = scripts.children.reduce(function (bottom, m) {
-                return m instanceof BlockMorph ?
-                        Math.max(bottom, m.fullBounds().bottom()) : bottom;
-            }, scripts.top()) + 20;
-        }
-        tops.forEach(function (top) {
+        builder = new Builder(sprite);
+        chunks = parseScripts(text).map(function (chunk) {
+            return {top: builder.buildSeq(chunk.nodes, true), raw: chunk.raw};
+        }).filter(function (chunk) {return chunk.top; });
+
+        // only the ones still on their own in the scripting area count
+        old = (links.get(sprite) || []).filter(function (link) {
+            return link.top.parent === scripts;
+        });
+        used = old.map(function () {return false; });
+
+        // a script whose text didn't change keeps its blocks
+        plan = chunks.map(function (chunk) {
+            var text = scriptText(chunk.top),
+                i = old.findIndex(function (link, j) {
+                    return !used[j] && scriptText(link.top) === text;
+                });
+            if (i > -1) {
+                used[i] = true;
+                return {top: old[i].top, keep: i, raw: chunk.raw};
+            }
+            return {top: chunk.top, raw: chunk.raw};
+        });
+
+        // a changed script takes the place of an old one from the same
+        // part of the text (between the same unchanged neighbours)
+        plan.forEach(function (step, k) {
+            var lo = -1, hi = old.length, j;
+            if (step.keep !== undefined) {return; }
+            for (j = k - 1; j >= 0; j -= 1) {
+                if (plan[j].keep !== undefined) {lo = plan[j].keep; break; }
+            }
+            for (j = k + 1; j < plan.length; j += 1) {
+                if (plan[j].keep !== undefined) {hi = plan[j].keep; break; }
+            }
+            for (j = lo + 1; j < hi; j += 1) {
+                if (!used[j]) {
+                    used[j] = true;
+                    step.at = old[j].top.topLeft();
+                    result.changed += 1;
+                    return;
+                }
+            }
+            result.added += 1;
+        });
+
+        // take away the old versions and the ones no longer in the text
+        old.forEach(function (link) {
+            if (!plan.some(function (step) {return step.top === link.top; })) {
+                link.top.destroy();
+            }
+        });
+        result.removed = old.length - result.changed -
+            plan.filter(function (step) {return step.keep !== undefined; })
+                .length;
+
+        function put(step, position) {
+            var top = step.top;
             // new blocks start out stuck in place (like the ones in the
             // palette), so make them draggable the way a dropped block is
             top.allChildren().forEach(function (m) {
@@ -862,19 +920,33 @@
                 }
             });
             scripts.add(top);
-            top.setPosition(new Point(x, y));
+            top.setPosition(position);
             top.allComments().forEach(function (c) {c.align(top); });
-            y = top.fullBounds().bottom() + 20;
+            last = top;
+        }
+
+        // changed scripts first, so new ones can go below everything
+        plan.forEach(function (step) {
+            if (step.at) {put(step, step.at); }
+        });
+        y = bottomOf(scripts) + 20;
+        plan.forEach(function (step) {
+            if (step.keep === undefined && !step.at) {
+                put(step, new Point(scripts.left() + 20, y));
+                y = step.top.fullBounds().bottom() + 20;
+            }
         });
         scripts.adjustBounds();
-        tops[tops.length - 1].scrollIntoView();
+        if (last) {last.scrollIntoView(); }
         try {
             sprite.recordUserEdit('scripts', 'block', 'drop');
         } catch (e) {
             // older Snap! versions
         }
-        lastBuilt = {sprite: sprite, tops: tops};
-        return {added: tops.length, replaced: old.length};
+        links.set(sprite, plan.map(function (step) {
+            return {top: step.top, canon: scriptText(step.top), raw: step.raw};
+        }));
+        return result;
     }
 
     // ---------------------------------------------------------------------
@@ -1222,18 +1294,57 @@
 
     var panel, textarea, colors, status, editScript = null;
 
-    // The project being worked on. Snap! makes a new one for File > New
-    // and whenever a project is opened, so each gets its own text.
-    function currentProject() {
-        var ide = currentIDE(),
-            scene = ide && ide.scenes && ide.scenes.at(1);
-        return {id: scene || null, name: scene ? scene.name : ''};
+    // text typed since the last Add, per sprite. While there is some, the
+    // box doesn't rewrite it when blocks change (it only adds new scripts)
+    var drafts = new WeakMap();
+
+    // the sprite's scripts, top to bottom
+    function scriptsOf(sprite) {
+        return sprite.scripts.children.filter(function (m) {
+            return m instanceof BlockMorph;
+        }).sort(function (a, b) {
+            return a.top() - b.top() || a.left() - b.left();
+        });
     }
 
-    // a project's saved text, or nothing for a new (unnamed) one
-    function projectText(project) {
-        return (project.name &&
-            loadSetting('text-snap-code:' + project.name)) || '';
+    function linkedText(list) {
+        return list.map(function (link) {return link.raw; }).join('\n\n');
+    }
+
+    // Brings what the text box knows up to date with the blocks, after
+    // they've been changed with the mouse. Answers the scripts that are new.
+    // With keepTyped, scripts that changed or went away are left as typed.
+    function pullFromBlocks(sprite, keepTyped) {
+        var list = links.get(sprite), tops = scriptsOf(sprite), fresh = [],
+            changed = false;
+        if (!list) {
+            list = [];
+            changed = true;
+        }
+        if (!keepTyped) {
+            list = list.filter(function (link) {
+                var text;
+                if (tops.indexOf(link.top) < 0) {
+                    changed = true; // deleted, or dropped onto another script
+                    return false;
+                }
+                text = scriptText(link.top);
+                if (text !== link.canon) {
+                    link.canon = link.raw = text;
+                    changed = true;
+                }
+                return true;
+            });
+        }
+        tops.forEach(function (top) {
+            var text;
+            if (!list.some(function (link) {return link.top === top; })) {
+                text = scriptText(top);
+                fresh.push({top: top, canon: text, raw: text});
+            }
+        });
+        links.set(sprite, list.concat(fresh));
+        return {changed: changed || fresh.length > 0, fresh: fresh};
     }
 
     function loadSetting(key) {
@@ -1282,18 +1393,23 @@
         return n + ' script' + (n === 1 ? '' : 's');
     }
 
-    function run(replace) {
-        var result;
+    function run() {
+        var result, done = [];
         try {
-            result = build(textarea.value, replace);
-            setStatus(
-                !result.added ? 'Nothing to add.'
-                    : result.replaced ? 'Replaced ' + plural(result.replaced) +
-                        ' with ' + plural(result.added) + '.'
-                    : replace ? 'Nothing to replace, so added ' +
-                        plural(result.added) + '.'
-                    : 'Added ' + plural(result.added) + '.'
-            );
+            result = build(textarea.value);
+            drafts.delete(currentIDE().currentSprite); // the blocks match now
+            if (result.added) {done.push('added ' + plural(result.added)); }
+            if (result.changed) {
+                done.push('updated ' + plural(result.changed));
+            }
+            if (result.removed) {
+                done.push('removed ' + plural(result.removed));
+            }
+            setStatus(done.length ?
+                    done.join(', ').replace(/^./, function (c) {
+                        return c.toUpperCase();
+                    }) + '.'
+                    : 'The blocks already match the text.');
         } catch (e) {
             if (e instanceof TextSnapError) {
                 setStatus(e.message, true);
@@ -1341,7 +1457,7 @@
 
     function makePanel() {
         var bar, title, editor, fillButton, actions, popup, colorTimer,
-            project = currentProject(),
+            shownSprite = null,
             items = [], picked = 0, quiet = false,
             geom = null, docked = loadSetting('text-snap-docked') === 'true',
             minimized = false, handles = [];
@@ -1448,7 +1564,6 @@
         document.head.appendChild(document.createElement('style')).textContent =
             'textarea[data-text-snap]::placeholder { color: #707070; }';
         textarea.setAttribute('data-text-snap', '');
-        textarea.value = projectText(project);
         textarea.placeholder = EXAMPLE;
         editor.appendChild(textarea);
 
@@ -1626,8 +1741,7 @@
             hidePopup();
         });
         textarea.addEventListener('input', function () {
-            var name = currentProject().name;
-            if (name) {saveSetting('text-snap-code:' + name, textarea.value); }
+            drafts.set(shownSprite, textarea.value);
             colors.innerHTML = escapeHTML(textarea.value) + '\n';
             syncScroll();
             clearTimeout(colorTimer);
@@ -1688,7 +1802,7 @@
                 quiet = false;
             } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                 e.preventDefault();
-                run(e.shiftKey); // with Shift: replace
+                run();
             } else if (e.key === 'Enter' && !e.shiftKey && !e.altKey) {
                 // keep the indent, and go one further inside C-shaped blocks
                 e.preventDefault();
@@ -1712,12 +1826,9 @@
             marginTop: '6px',
             flex: 'none'
         });
-        actions.appendChild(button('Add  (Ctrl+Enter)', function () {
-            run(false);
-        }));
-        actions.appendChild(button('Replace  (Ctrl+Shift+Enter)', function () {
-            run(true);
-        })).title = 'Swap the blocks you added last for what\'s in the box now';
+        actions.appendChild(button('Add  (Ctrl+Enter)', run)).title =
+            'Make this sprite\'s blocks match the text: changed scripts are ' +
+            'swapped, new ones added and deleted ones removed';
         actions.appendChild(button('Clear', function () {
             replaceText(0, textarea.value.length, '');
         }));
@@ -1860,9 +1971,44 @@
             panel.style.pointerEvents = carrying ? 'none' : '';
         }, true);
 
-        // Right-click a script > "edit as text": its text goes in the box,
-        // and Replace swaps that script for the edited one, in its place
+        // puts text in the box without it counting as typing
+        function showText(text) {
+            var s = textarea.selectionStart, e = textarea.selectionEnd,
+                top = textarea.scrollTop;
+            if (textarea.value === text) {return; }
+            textarea.value = text;
+            textarea.setSelectionRange(Math.min(s, text.length),
+                Math.min(e, text.length));
+            textarea.scrollTop = top;
+            hidePopup();
+            recolor();
+        }
+
+        // Keeps the text in step with blocks changed by the mouse. If you've
+        // typed since the last Add, your typing stays and new scripts are
+        // added to the end.
+        function syncFromBlocks() {
+            var sprite = shownSprite, typed = drafts.has(sprite), change,
+                before;
+            if (world.hand.children.length) {return; } // still dragging
+            change = pullFromBlocks(sprite, typed);
+            if (!change.changed) {return; }
+            if (!typed) {
+                showText(linkedText(links.get(sprite)));
+                return;
+            }
+            before = textarea.value.replace(/\s+$/, '');
+            change.fresh.forEach(function (link) {
+                before = before ? before + '\n\n' + link.raw : link.raw;
+            });
+            showText(before);
+            drafts.set(sprite, before);
+        }
+
+        // Right-click a script > "edit as text": shows where it is in the
+        // box and selects it
         editScript = function (top) {
+            var link, at;
             panel.style.display = '';
             if (minimized) {
                 minimized = false;
@@ -1870,26 +2016,47 @@
                 actions.style.display = '';
                 place();
             }
-            quiet = true;
-            replaceText(0, textarea.value.length, scriptText(top));
-            quiet = false;
-            textarea.setSelectionRange(0, 0);
-            textarea.scrollTop = 0;
-            lastBuilt = {sprite: currentIDE().currentSprite, tops: [top]};
-            setStatus('Editing that script. Change it, then click Replace.');
+            syncFromBlocks();
+            link = (links.get(shownSprite) || []).find(function (l) {
+                return l.top === top;
+            });
+            at = link ? textarea.value.indexOf(link.raw) : -1;
+            if (at < 0) {
+                setStatus('Click Add first, then try again.', true);
+                return;
+            }
+            textarea.focus();
+            textarea.setSelectionRange(at, at + link.raw.length);
+            textarea.scrollTop = Math.max(0,
+                textarea.value.slice(0, at).split('\n').length * 18 - 40);
+            setStatus('Here\'s that script. Change it, then click Add.');
         };
 
-        // a new or different project gets its own text (empty if it's new)
-        setInterval(function () {
-            var now = currentProject();
-            if (now.id === project.id) {return; }
-            project = now;
-            textarea.value = projectText(now);
-            lastBuilt = {sprite: null, tops: []};
-            hidePopup();
-            recolor();
+        // Each sprite has its own text: all of its scripts. Switching
+        // sprites (or projects, which come with new sprites) shows that
+        // sprite's, so a new project starts empty.
+        function showSprite(sprite) {
+            shownSprite = sprite;
+            title.textContent = 'Type blocks · ' + sprite.name;
+            if (drafts.has(sprite)) {
+                pullFromBlocks(sprite, true);
+                showText(drafts.get(sprite));
+            } else {
+                pullFromBlocks(sprite, false);
+                showText(linkedText(links.get(sprite)));
+            }
             setStatus('');
-        }, 500);
+        }
+
+        setInterval(function () {
+            var ide = currentIDE();
+            if (!ide) {return; }
+            if (ide.currentSprite !== shownSprite) {
+                showSprite(ide.currentSprite);
+            } else {
+                syncFromBlocks();
+            }
+        }, 400);
 
         // Snap!'s own pop-ups and menus (like "Make a variable") are drawn
         // on its canvas, underneath this panel, so get out of the way while
@@ -1917,7 +2084,7 @@
 
         document.body.appendChild(panel);
         place();
-        recolor();
+        showSprite(currentIDE().currentSprite);
     }
 
     window.TextSnap = {
