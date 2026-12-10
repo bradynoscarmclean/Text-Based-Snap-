@@ -1222,6 +1222,20 @@
 
     var panel, textarea, colors, status, editScript = null;
 
+    // The project being worked on. Snap! makes a new one for File > New
+    // and whenever a project is opened, so each gets its own text.
+    function currentProject() {
+        var ide = currentIDE(),
+            scene = ide && ide.scenes && ide.scenes.at(1);
+        return {id: scene || null, name: scene ? scene.name : ''};
+    }
+
+    // a project's saved text, or nothing for a new (unnamed) one
+    function projectText(project) {
+        return (project.name &&
+            loadSetting('text-snap-code:' + project.name)) || '';
+    }
+
     function loadSetting(key) {
         try {
             return localStorage.getItem(key);
@@ -1326,7 +1340,8 @@
     }
 
     function makePanel() {
-        var bar, title, editor, fillButton, actions, popup, colorTimer, saved,
+        var bar, title, editor, fillButton, actions, popup, colorTimer,
+            project = currentProject(),
             items = [], picked = 0, quiet = false,
             geom = null, docked = loadSetting('text-snap-docked') === 'true',
             minimized = false, handles = [];
@@ -1414,7 +1429,6 @@
         }, shared));
         editor.appendChild(colors);
 
-        saved = loadSetting('text-snap-code');
         textarea = css(document.createElement('textarea'), Object.assign({
             background: 'transparent',
             color: 'transparent',
@@ -1430,7 +1444,12 @@
         textarea.setAttribute('data-gramm', 'false');
         textarea.setAttribute('data-gramm_editor', 'false');
         textarea.setAttribute('data-enable-grammarly', 'false');
-        textarea.value = saved !== null ? saved : EXAMPLE;
+        // the example shown in an empty box, in grey
+        document.head.appendChild(document.createElement('style')).textContent =
+            'textarea[data-text-snap]::placeholder { color: #707070; }';
+        textarea.setAttribute('data-text-snap', '');
+        textarea.value = projectText(project);
+        textarea.placeholder = EXAMPLE;
         editor.appendChild(textarea);
 
         // the suggestion menu
@@ -1607,7 +1626,8 @@
             hidePopup();
         });
         textarea.addEventListener('input', function () {
-            saveSetting('text-snap-code', textarea.value);
+            var name = currentProject().name;
+            if (name) {saveSetting('text-snap-code:' + name, textarea.value); }
             colors.innerHTML = escapeHTML(textarea.value) + '\n';
             syncScroll();
             clearTimeout(colorTimer);
@@ -1858,6 +1878,18 @@
             lastBuilt = {sprite: currentIDE().currentSprite, tops: [top]};
             setStatus('Editing that script. Change it, then click Replace.');
         };
+
+        // a new or different project gets its own text (empty if it's new)
+        setInterval(function () {
+            var now = currentProject();
+            if (now.id === project.id) {return; }
+            project = now;
+            textarea.value = projectText(now);
+            lastBuilt = {sprite: null, tops: []};
+            hidePopup();
+            recolor();
+            setStatus('');
+        }, 500);
 
         // Snap!'s own pop-ups and menus (like "Make a variable") are drawn
         // on its canvas, underneath this panel, so get out of the way while

@@ -104,4 +104,5 @@ forever
 ```
 
 The blocks are added to the sprite you have selected, below any scripts already there.
-Your text is saved in the browser, so it is still there next time.
+Each project keeps its own text in your browser. A new project starts with an empty box,
+and opening a saved project brings back the text you typed for it.
