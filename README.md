@@ -29,7 +29,7 @@ and your projects still save and share like normal Snap! projects.
 
 ### Option B: Bookmark button (no extension needed)
 
-1. Download [`install.html`](install.html) (click it, then the download button) and open it in Chrome.
+1. Open the install page: <https://bradynoscarmclean.github.io/Text-Based-Snap-/>
 2. Drag the blue **Type blocks** button onto your bookmarks bar.
 3. Open Snap! and click **Type blocks** in the bookmarks bar.
 
