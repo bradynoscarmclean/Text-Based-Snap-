@@ -37,6 +37,11 @@
         blitz: [['⚡'], ['lightning']]
     };
 
+    // Unit words you don't have to type (wait 1 = wait 1 secs), and that
+    // are left out when blocks are turned into text
+    var UNIT_WORDS = {secs: true, steps: true, degrees: true, '%': true,
+        beats: true, bpm: true};
+
     var INFIX_WORDS = {
         '×': ['×', '*'],
         '≤': ['≤', '<='],
@@ -170,7 +175,12 @@
                 });
             } else if (part instanceof StringMorph) {
                 part.text.split(/\s+/).map(norm).forEach(function (w) {
-                    if (w) {items.push({kind: 'label', word: w}); }
+                    if (w) {
+                        items.push({
+                            kind: UNIT_WORDS[w] ? 'unit' : 'label',
+                            word: w
+                        });
+                    }
                 });
             }
         });
@@ -199,7 +209,8 @@
             } else if (part instanceof SymbolMorph) {
                 words.push((SYMBOL_WORDS[part.name] || [[part.name]])[0]
                     .join(' '));
-            } else if (part instanceof StringMorph) {
+            } else if (part instanceof StringMorph &&
+                    !UNIT_WORDS[norm(part.text)]) {
                 words.push(part.text);
             }
         });
@@ -328,6 +339,12 @@
                 if (seqAt(toks, ti, [it.word])) {
                     step(ii + 1, ti + 1, slots, extra, labels + 1);
                 }
+                return;
+            case 'unit': // may be typed or left out
+                if (seqAt(toks, ti, [it.word])) {
+                    step(ii + 1, ti + 1, slots, extra, labels + 1);
+                }
+                step(ii + 1, ti, slots, extra, labels);
                 return;
             case 'symbol':
                 it.alts.forEach(function (words) {
@@ -1098,7 +1115,8 @@
             } else if (part instanceof SymbolMorph) {
                 words.push((SYMBOL_WORDS[part.name] || [[part.name]])[0]
                     .join(' '));
-            } else if (part instanceof StringMorph) {
+            } else if (part instanceof StringMorph &&
+                    !(tidy && UNIT_WORDS[norm(part.text)])) {
                 words.push(part.text);
             }
         });
@@ -1484,7 +1502,10 @@
     function replaceText(start, end, text) {
         textarea.focus();
         textarea.setSelectionRange(start, end);
-        if (!document.execCommand('insertText', false, text)) {
+        if (text === '' && start === end) {return; }
+        // (inserting '' would make Chrome delete one character too many)
+        if (!(text === '' ? document.execCommand('delete', false)
+                : document.execCommand('insertText', false, text))) {
             textarea.setRangeText(text, start, end, 'end');
             textarea.dispatchEvent(new Event('input'));
         }
@@ -1822,6 +1843,19 @@
                 indent, builder;
             e.stopPropagation(); // keep Snap! from seeing our typing
 
+            function lineEnd() {
+                var end = v.indexOf('\n', s);
+                return end < 0 ? v.length : end;
+            }
+
+            // is the caret on an empty line, right under a line of code?
+            function endsScript() {
+                var prevStart = v.lastIndexOf('\n', lineStart - 2) + 1;
+                return lineStart > 0 && s === textarea.selectionEnd &&
+                    v.slice(lineStart, lineEnd()).trim() === '' &&
+                    v.slice(prevStart, lineStart - 1).trim() !== '';
+            }
+
             if (items.length) {
                 if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                     e.preventDefault();
@@ -1862,6 +1896,23 @@
                 quiet = false;
             } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                 e.preventDefault();
+                run();
+            } else if (e.key === 'Backspace' && s === textarea.selectionEnd &&
+                    /^ +$/.test(line)) {
+                // in the indent, take away a whole level at a time
+                e.preventDefault();
+                quiet = true;
+                replaceText(s - (line.length % INDENT.length || INDENT.length),
+                    s, '');
+                quiet = false;
+            } else if (e.key === 'Enter' && !e.shiftKey && !e.altKey &&
+                    endsScript()) {
+                // Enter on an empty line after a script: the script is done,
+                // so start the next one at the left and update the blocks
+                e.preventDefault();
+                quiet = true;
+                replaceText(lineStart, lineEnd(), '\n');
+                quiet = false;
                 run();
             } else if (e.key === 'Enter' && !e.shiftKey && !e.altKey) {
                 // keep the indent, and go one further inside C-shaped blocks

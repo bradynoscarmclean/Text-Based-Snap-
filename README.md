@@ -71,6 +71,8 @@ changed from the text.)
 | **Tab** | picks the highlighted suggestion; otherwise jumps to the next value in the line |
 | **↑ ↓** / **Esc** | choose a suggestion / close the menu |
 | **Enter** | new line with the same indent (one more after `forever`, `if`, `repeat`, …) |
+| **Enter** on an empty line after a script | ends the script, adds it to the sprite and starts the next one at the left |
+| **Backspace** in the indent | removes a whole indent level |
 | **Tab** / **Shift+Tab** with lines highlighted | indent / outdent those lines |
 
 Drag the window's edges or corners to resize it. **Fill** makes it cover the scripting area,
@@ -93,6 +95,9 @@ and **Float** turns it back into a window.
 
 Some useful details:
 
+- Units are optional: `wait 1`, `move 10`, `turn right 90`, `say hi for 2`,
+  `set size to 50`, `glide 1 to x: 0 y: 0` (`secs`, `steps`, `degrees`, `%`, `beats`
+  and `bpm` can be left out).
 - `go to (0, 0)` works as a shortcut for `go to x: 0 y: 0`.
 - `glide 1 secs to (10, 20)` is a shortcut too.
 - Arrow pictures on blocks are typed as words: `turn right 15 degrees`,
