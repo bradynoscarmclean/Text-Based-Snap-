@@ -99,8 +99,8 @@ Some useful details:
 - Units are optional: `wait 1`, `move 10`, `turn right 90`, `say hi for 2`,
   `set size to 50`, `glide 1 to x: 0 y: 0` (`secs`, `steps`, `degrees`, `%`, `beats`
   and `bpm` can be left out).
-- `go to (0, 0)` works as a shortcut for `go to x: 0 y: 0`.
-- `glide 1 secs to (10, 20)` is a shortcut too.
+- `go to 100 100` (or `go to (100, 100)`) is a shortcut for `go to x: 100 y: 100`, and
+  `glide 1 to 100 100` works the same way.
 - Arrow pictures on blocks are typed as words: `turn right 15 degrees`,
   `turn left 15 degrees`, `when green flag clicked`.
 - Put spaces around `<` and `>` when you mean "less than" or "greater than":

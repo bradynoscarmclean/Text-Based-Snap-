@@ -174,10 +174,14 @@
                     alts: SYMBOL_WORDS[part.name] || [[norm(part.name)]]
                 });
             } else if (part instanceof StringMorph) {
-                part.text.split(/\s+/).map(norm).forEach(function (w) {
+                part.text.split(/\s+/).forEach(function (word) {
+                    var w = norm(word);
                     if (w) {
                         items.push({
-                            kind: UNIT_WORDS[w] ? 'unit' : 'label',
+                            // units and the x: y: of coordinates can be
+                            // left out (wait 1, go to 100 100)
+                            kind: UNIT_WORDS[w] || /^[xy]:$/.test(word) ?
+                                    'unit' : 'label',
                             word: w
                         });
                     }
