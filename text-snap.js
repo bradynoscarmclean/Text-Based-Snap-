@@ -1362,9 +1362,9 @@
         'go to x: 0 y: 0',
         'point in direction 90',
         'repeat 10',
-        '    move 10 steps',
-        '    turn right 36 degrees',
-        'say [Done!] for 2 secs'
+        '    move 10',
+        '    turn right 36',
+        'say Done! for 2'
     ].join('\n');
 
     var INDENT = '    ';
@@ -1953,21 +1953,28 @@
 
         // -- position and size
 
-        function scriptsArea() {
+        // Fill: the full height of Snap!, right up against the left side of
+        // the stage, as wide as its left edge has been dragged (320 at first)
+        function dockArea() {
             var ide = currentIDE(),
-                frame = ide && ide.spriteEditor,
-                canvas = world.worldCanvas.getBoundingClientRect();
-            if (!frame || !frame.isVisible) {return null; }
+                canvas = world.worldCanvas.getBoundingClientRect(),
+                right, width;
+            if (!ide || ide.isAppMode || !ide.stage || !ide.stage.isVisible) {
+                return null;
+            }
+            right = canvas.left + ide.stage.left();
+            width = Math.max(220, Math.min(geom.dockWidth || 320,
+                right - canvas.left - 100));
             return {
-                left: canvas.left + frame.left(),
-                top: canvas.top + frame.top(),
-                width: frame.width(),
-                height: frame.height()
+                left: right - width,
+                top: canvas.top,
+                width: width,
+                height: canvas.height
             };
         }
 
         function place() {
-            var r = docked ? scriptsArea() : null;
+            var r = docked ? dockArea() : null;
             if (!r) {
                 // keep the window on screen
                 geom.width = Math.max(300, Math.min(geom.width,
@@ -1989,8 +1996,11 @@
             });
             fillButton.textContent = docked ? 'Float' : 'Fill';
             bar.style.cursor = docked ? 'default' : 'move';
+            // when filling, only the left edge can be dragged (to change
+            // the width)
             handles.forEach(function (h) {
-                h.style.display = docked || minimized ? 'none' : '';
+                h.style.display = minimized || (docked && h.edge !== 'w') ?
+                        'none' : '';
             });
         }
 
@@ -2042,6 +2052,7 @@
                     zIndex: 3,
                     cursor: dir + '-resize'
                 }, spec[1]));
+            h.edge = dir;
             h.addEventListener('mousedown', function (e) {
                 track(e, function (start, dx, dy) {
                     var w, ht;
@@ -2050,6 +2061,11 @@
                     }
                     if (dir.indexOf('s') > -1) {
                         geom.height = Math.max(200, start.height + dy);
+                    }
+                    if (docked) {
+                        geom.dockWidth = (start.dockWidth || 320) - dx;
+                        geom.dockWidth = (dockArea() || geom).width; // in range
+                        return;
                     }
                     if (dir.indexOf('w') > -1) {
                         w = Math.max(300, start.width - dx);

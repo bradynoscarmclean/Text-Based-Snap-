@@ -75,8 +75,9 @@ changed from the text.)
 | **Backspace** in the indent | removes a whole indent level |
 | **Tab** / **Shift+Tab** with lines highlighted | indent / outdent those lines |
 
-Drag the window's edges or corners to resize it. **Fill** makes it cover the scripting area,
-and **Float** turns it back into a window.
+Drag the window's edges or corners to resize it. **Fill** puts it against the left side of the
+stage at full height (drag its left edge to make it wider or thinner), and **Float** turns it
+back into a window.
 
 | What you want | How to type it | Example |
 | --- | --- | --- |
