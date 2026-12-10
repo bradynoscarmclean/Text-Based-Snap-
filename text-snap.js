@@ -957,28 +957,29 @@
         return text.indexOf(']') < 0 ? '[' + text + ']' : '"' + text + '"';
     }
 
-    // how one input of a block is typed
-    function valueText(input) {
+    // How one input of a block is typed. With tidy, plain numbers and
+    // single words go without brackets (say hello, wait 2 secs).
+    function valueText(input, tidy) {
         var v, contents;
         if (input instanceof RingMorph) {
             contents = input.contents();
             return contents instanceof ReporterBlockMorph ?
-                    valueText(contents) : '()';
+                    valueText(contents, tidy) : '()';
         }
         if (input instanceof ReporterBlockMorph) {
             if (input.selector === 'reportGetVar') {
                 return '(' + input.blockSpec + ')';
             }
-            return input.isPredicate ? '<' + inlineText(input) + '>'
-                : '(' + inlineText(input) + ')';
+            return input.isPredicate ? '<' + inlineText(input, tidy) + '>'
+                : '(' + inlineText(input, tidy) + ')';
         }
         if (input.argMorph) { // a variadic input with a list dropped on it
-            return valueText(input.argMorph());
+            return valueText(input.argMorph(), tidy);
         }
         if (input instanceof MultiArgMorph) {
-            return input.inputs().map(valueText).join(
-                input.infix ? ' ' + input.infix + ' ' : ' '
-            );
+            return input.inputs().map(function (each) {
+                return valueText(each, tidy);
+            }).join(input.infix ? ' ' + input.infix + ' ' : ' ');
         }
         if (input instanceof BooleanSlotMorph) {
             v = input.evaluate();
@@ -996,35 +997,47 @@
         if (v instanceof Array) {v = v[0]; } // a dropdown choice
         if (v === null || v === undefined || typeof v === 'object') {v = ''; }
         v = String(v);
-        return input.isNumeric && isNumber(v) ? v : textValue(v);
+        if (input.isNumeric && isNumber(v)) {return v; }
+        if (tidy && (isNumber(v) || /^[A-Za-z][\w'!.\-]*$/.test(v))) {
+            return v;
+        }
+        return textValue(v);
     }
 
     // a reporter on one line, without its brackets
-    function inlineText(block) {
-        return blockLines(block, 0).join(' ');
+    function inlineText(block, tidy) {
+        return blockLines(block, 0, tidy).join(' ');
     }
 
     // the "else if" parts of Snap!'s newer "if" block, as else + nested ifs
-    function elseIfLines(groups, depth) {
+    function elseIfLines(groups, depth, tidy) {
         var pad = INDENT.repeat(depth), first = groups[0], lines = [],
             cond = first.cond;
         if (cond instanceof BooleanSlotMorph && cond.evaluate() === true) {
             // "else if <true>" is the same as a plain "else"
             lines.push(pad + 'else');
-            return lines.concat(seqLines(first.body, depth + 1));
+            return lines.concat(seqLines(first.body, depth + 1, tidy));
         }
         lines.push(pad + 'else');
-        lines.push(INDENT.repeat(depth + 1) + 'if ' + valueText(cond));
-        lines = lines.concat(seqLines(first.body, depth + 2));
+        lines.push(INDENT.repeat(depth + 1) + 'if ' +
+            (tidy && cond instanceof ReporterBlockMorph && cond.isPredicate ?
+                    inlineText(cond, tidy) : valueText(cond, tidy)));
+        lines = lines.concat(seqLines(first.body, depth + 2, tidy));
         if (groups.length > 1) {
-            lines = lines.concat(elseIfLines(groups.slice(1), depth + 1));
+            lines = lines.concat(elseIfLines(groups.slice(1), depth + 1, tidy));
         }
         return lines;
     }
 
+    function isElseIfs(part) {
+        return part instanceof MultiArgMorph &&
+            (part.slotSpec instanceof Array || part.groupInputs > 1);
+    }
+
     // one block (and what's inside its C-shaped slots) as lines of text
-    function blockLines(block, depth) {
-        var lines = [], words = [], pad = INDENT.repeat(depth);
+    function blockLines(block, depth, tidy) {
+        var lines = [], words = [], pad = INDENT.repeat(depth),
+            parts = block.parts();
 
         function flush() {
             if (words.length) {
@@ -1033,10 +1046,29 @@
             }
         }
 
-        block.parts().forEach(function (part) {
+        // is nothing typed after parts[k] on the same line?
+        function endsLine(k) {
+            var j;
+            for (j = k + 1; j < parts.length; j += 1) {
+                if (parts[j] instanceof CommandSlotMorph || isElseIfs(parts[j])) {
+                    return true;
+                }
+                if (parts[j] instanceof MultiArgMorph &&
+                        !parts[j].inputs().length) {
+                    continue;
+                }
+                if (parts[j] instanceof SyntaxElementMorph ||
+                        parts[j] instanceof StringMorph ||
+                        parts[j] instanceof SymbolMorph) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        parts.forEach(function (part, k) {
             var ins, groups = [], i, text;
-            if (part instanceof MultiArgMorph &&
-                    (part.slotSpec instanceof Array || part.groupInputs > 1)) {
+            if (isElseIfs(part)) {
                 ins = part.inputs();
                 for (i = 0; i + 1 < ins.length; i += 2) {
                     groups.push({
@@ -1047,13 +1079,21 @@
                 }
                 if (groups.length) {
                     flush();
-                    lines = lines.concat(elseIfLines(groups, depth));
+                    lines = lines.concat(elseIfLines(groups, depth, tidy));
                 }
             } else if (part instanceof CommandSlotMorph) {
                 flush();
-                lines = lines.concat(seqLines(part.nestedBlock(), depth + 1));
+                lines = lines.concat(
+                    seqLines(part.nestedBlock(), depth + 1, tidy)
+                );
+            } else if (tidy && !(block instanceof ReporterBlockMorph) &&
+                    part instanceof ReporterBlockMorph && part.isPredicate &&
+                    endsLine(k)) {
+                // a condition at the end of the line needs no < >:
+                // if (score) = 1
+                words.push(inlineText(part, tidy));
             } else if (part instanceof SyntaxElementMorph) {
-                text = valueText(part);
+                text = valueText(part, tidy);
                 if (text) {words.push(text); }
             } else if (part instanceof SymbolMorph) {
                 words.push((SYMBOL_WORDS[part.name] || [[part.name]])[0]
@@ -1067,17 +1107,36 @@
     }
 
     // a block and all the blocks under it
-    function seqLines(block, depth) {
+    function seqLines(block, depth, tidy) {
         var lines = [];
         while (block) {
-            lines = lines.concat(blockLines(block, depth));
+            lines = lines.concat(blockLines(block, depth, tidy));
             block = block.nextBlock ? block.nextBlock() : null;
         }
         return lines;
     }
 
+    // the script as text with every bracket written out
     function scriptText(top) {
         return seqLines(top, 0).join('\n');
+    }
+
+    // The script as text the way you'd type it, with fewer brackets. Used
+    // only if it turns back into exactly the same blocks.
+    function tidyText(top) {
+        var full = scriptText(top),
+            tidy = seqLines(top, 0, true).join('\n'),
+            builder = colorBuilder(),
+            chunks, rebuilt;
+        if (tidy === full || !builder) {return full; }
+        try {
+            chunks = parseScripts(tidy);
+            rebuilt = chunks.length === 1 &&
+                builder.buildSeq(chunks[0].nodes, true);
+        } catch (e) {
+            return full;
+        }
+        return rebuilt && scriptText(rebuilt) === full ? tidy : full;
     }
 
     // ---------------------------------------------------------------------
@@ -1330,7 +1389,8 @@
                 }
                 text = scriptText(link.top);
                 if (text !== link.canon) {
-                    link.canon = link.raw = text;
+                    link.canon = text;
+                    link.raw = tidyText(link.top);
                     changed = true;
                 }
                 return true;
@@ -1340,7 +1400,7 @@
             var text;
             if (!list.some(function (link) {return link.top === top; })) {
                 text = scriptText(top);
-                fresh.push({top: top, canon: text, raw: text});
+                fresh.push({top: top, canon: text, raw: tidyText(top)});
             }
         });
         links.set(sprite, list.concat(fresh));
